@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>🔥 Real-Time Chat with History</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    .message { animation: fadeIn 0.3s; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .own { background: #22c55e; color: black; }
+    .replied { background: #374151; padding: 8px; border-radius: 8px; font-size: 0.8rem; margin-bottom: 4px; }
+  </style>
+</head>
+<body class="bg-gray-950 text-white min-h-screen flex items-center justify-center dark" id="body">
+  <div class="w-full max-w-md bg-gray-900 rounded-3xl shadow-2xl overflow-hidden">
+
+    <!-- JOIN / NAME SCREEN -->
+    <div id="joinScreen" class="p-6">
+      <div class="text-center mb-8">
+        <h1 class="text-4xl font-bold text-green-500">🔥 Real-Time Chat</h1>
+        <p class="text-gray-400 mt-2">Enter your name to start / load history</p>
+      </div>
+      <input id="username" type="text" placeholder="Enter your name..." 
+             class="w-full p-4 bg-gray-800 rounded-2xl text-lg focus:outline-none focus:ring-2 focus:ring-green-500">
+      <button onclick="joinChat()" 
+              class="w-full mt-4 bg-green-600 hover:bg-green-500 py-4 rounded-2xl font-bold text-lg">Start / Load Chat</button>
+    </div>
+
+    <!-- CHAT SCREEN -->
+    <div id="chatScreen" class="hidden flex flex-col h-[560px]">
+      <!-- Header -->
+      <div class="bg-green-600 p-4 flex justify-between items-center">
+        <div class="font-bold text-xl">Live Chat - <span id="myName"></span></div>
+        <div class="flex items-center gap-4">
+          <div id="onlineCount" class="text-sm bg-green-700 px-3 py-1 rounded-full">1 user online</div>
+          <button onclick="toggleTheme()" class="text-2xl">🌗</button>
+          <button onclick="leaveChat()" class="text-2xl">🚪</button>
+        </div>
+      </div>
+
+      <!-- Messages -->
+      <div id="messages" class="flex-1 p-4 overflow-y-auto space-y-4 bg-gray-950"></div>
+
+      <!-- Input -->
+      <div class="p-4 bg-gray-900 border-t border-gray-700 flex gap-2">
+        <button onclick="selectImage()" class="text-3xl px-4">📸</button>
+        <input id="imageInput" type="file" accept="image/*" class="hidden" onchange="sendImage()">
+        
+        <input id="input" type="text" placeholder="Type your message..." 
+               class="flex-1 p-4 bg-gray-800 rounded-2xl focus:outline-none focus:ring-2 focus:ring-green-500"
+               onkeypress="if(event.key==='Enter') sendMessage()">
+        <button onclick="sendMessage()" class="bg-green-600 hover:bg-green-500 px-8 rounded-2xl font-bold">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let socket, username, replyingTo = null;
+    let isDark = true;
+    const STORAGE_KEY_PREFIX = 'chat_history_'; // e.g., chat_history_MR
+
+    function getStorageKey(name) {
+      return STORAGE_KEY_PREFIX + name.toLowerCase().trim();
+    }
+
+    function loadHistory() {
+      const key = getStorageKey(username);
+      const saved = localStorage.getItem(key);
+      if (saved) {
+        const messages = JSON.parse(saved);
+        messages.forEach(msg => addMessage(msg));
+      }
+    }
+
+    function saveMessageToHistory(data) {
+      const key = getStorageKey(username);
+      let messages = [];
+      const saved = localStorage.getItem(key);
+      if (saved) messages = JSON.parse(saved);
+      messages.push(data);
+      localStorage.setItem(key, JSON.stringify(messages));
+    }
+
+    function joinChat() {
+      username = document.getElementById("username").value.trim();
+      if (!username) {
+        alert("Please enter a name!");
+        return;
+      }
+
+      document.getElementById("joinScreen").classList.add("hidden");
+      document.getElementById("chatScreen").classList.remove("hidden");
+      document.getElementById("myName").textContent = username;
+
+      socket = io();
+
+      socket.on('online-update', (count) => {
+        document.getElementById("onlineCount").textContent = `${count} users online`;
+      });
+
+      socket.on('chat message', (data) => {
+        addMessage(data);
+        if (data.user === username) {
+          // Only save my own sent messages to my history
+          saveMessageToHistory(data);
+        }
+      });
+
+      // Load previous history for this username
+      loadHistory();
+    }
+
+    function addMessage(data) {
+      const div = document.createElement("div");
+      div.className = `message flex ${data.user === username ? 'justify-end' : 'justify-start'}`;
+
+      let contentHTML = '';
+      
+      if (data.repliedTo) {
+        contentHTML += `<div class="replied text-gray-300">
+          Replying to <strong>${data.repliedTo.user}</strong>: ${data.repliedTo.text}
+        </div>`;
+      }
+
+      if (data.type === 'image') {
+        contentHTML += `
+          <div class="max-w-[80%] p-3 bg-gray-800 rounded-3xl">
+            <img src="${data.msg}" class="max-w-full rounded-2xl" alt="Sent photo">
+          </div>`;
+      } else {
+        contentHTML += `
+          <div class="max-w-[80%] p-3 rounded-3xl ${data.user === username ? 'own' : 'bg-gray-800'}">
+            <strong class="text-green-400">${data.user}</strong><br>
+            ${data.msg}
+          </div>`;
+      }
+
+      div.innerHTML = contentHTML;
+
+      // Reply button
+      const replyBtn = document.createElement("button");
+      replyBtn.innerHTML = "↩️";
+      replyBtn.className = "ml-2 text-xs text-green-400 mt-1";
+      replyBtn.onclick = () => {
+        const quoteText = data.type === 'image' ? '[Photo]' : data.msg;
+        setReply(data.user, quoteText);
+      };
+      div.appendChild(replyBtn);
+
+      document.getElementById("messages").appendChild(div);
+      document.getElementById("messages").scrollTop = 999999;
+    }
+
+    function setReply(user, text) {
+      replyingTo = { user, text: text.length > 40 ? text.substring(0, 37) + "..." : text };
+      document.getElementById("input").placeholder = `Replying to ${user}...`;
+    }
+
+    function sendMessage() {
+      const input = document.getElementById("input");
+      const msg = input.value.trim();
+      if (!msg || !socket) return;
+
+      const data = {
+        user: username,
+        msg: msg,
+        type: 'text',
+        repliedTo: replyingTo
+      };
+      socket.emit('chat message', data);
+      input.value = '';
+      replyingTo = null;
+      document.getElementById("input").placeholder = "Type your message...";
+
+      // Save my own message immediately
+      addMessage(data);
+      saveMessageToHistory(data);
+    }
+
+    function selectImage() {
+      document.getElementById("imageInput").click();
+    }
+
+    function sendImage() {
+      const file = document.getElementById("imageInput").files[0];
+      if (!file || !socket) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const data = {
+          user: username,
+          msg: e.target.result,
+          type: 'image',
+          repliedTo: replyingTo
+        };
+        socket.emit('chat message', data);
+        addMessage(data);
+        saveMessageToHistory(data);
+        replyingTo = null;
+        document.getElementById("input").placeholder = "Type your message...";
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function toggleTheme() {
+      isDark = !isDark;
+      document.documentElement.classList.toggle('dark');
+    }
+
+    function leaveChat() {
+      if (confirm("Leave and go back to name screen?")) {
+        location.reload();
+      }
+    }
+  </script>
+</body>
+</html>
